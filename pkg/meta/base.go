@@ -2285,9 +2285,14 @@ func (m *baseMeta) readdir(ctx Context, inode Ino, plus uint8, entries *[]*Entry
 		Name:  []byte(".."),
 		Attr:  &Attr{Typ: TypeDirectory},
 	})
-	var directoryEntries []*Entry
-	st := m.en.doReaddir(ctx, inode, plus, &directoryEntries, limit)
-	*entries = append(*entries, directoryEntries...)
+	readLimit := limit
+	if limit > 0 {
+		readLimit += len(*entries)
+	}
+	st := m.en.doReaddir(ctx, inode, plus, entries, readLimit)
+	if limit > 0 && len(*entries) > readLimit {
+		*entries = (*entries)[:readLimit]
+	}
 	if st == syscall.ENOENT && inode == TrashInode {
 		st = 0
 	}
