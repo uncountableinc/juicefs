@@ -1748,6 +1748,64 @@ func jfs_listdir2(pid int64, h int64, cpath *C.char, plus bool, buf **byte, size
 	return 0
 }
 
+//export jfs_listdir3
+func jfs_listdir3(pid int64, h int64, cpath *C.char, plus bool, maxEntries int64, buf **byte, size *int64) int32 {
+	if maxEntries <= 0 {
+		return EINVAL
+	}
+	w := F(h)
+	if w == nil {
+		return EINVAL
+	}
+	ctx := w.withPid(pid)
+	f, err := w.Open(ctx, C.GoString(cpath), 0)
+	if err != 0 {
+		return errno(err)
+	}
+	defer f.Close(ctx)
+	st, _ := f.Stat()
+	if !st.IsDir() {
+		return ENOTDIR
+	}
+	es, err := f.ReaddirPlusLimited(ctx, int(maxEntries))
+	if err != 0 {
+		return errno(err)
+	}
+
+	*size = 0
+	if plus {
+		for _, e := range es {
+			*size += 2 + int64(len(e.Name)) + 4*11
+		}
+		*buf = (*byte)(C.malloc(C.size_t(*size)))
+		out := utils.FromBuffer(unsafe.Slice(*buf, *size))
+		for _, e := range es {
+			out.Put16(uint16(len(e.Name)))
+			out.Put([]byte(e.Name))
+			out.Put32(e.Attr.SMode())
+			out.Put64(uint64(e.Inode))
+			out.Put32(e.Attr.Nlink)
+			out.Put32(e.Attr.Uid)
+			out.Put32(e.Attr.Gid)
+			out.Put64(e.Attr.Length)
+			out.Put32(uint32(e.Attr.Atime))
+			out.Put32(uint32(e.Attr.Mtime))
+			out.Put32(uint32(e.Attr.Ctime))
+		}
+	} else {
+		for _, e := range es {
+			*size += 2 + int64(len(e.Name))
+		}
+		*buf = (*byte)(C.malloc(C.size_t(*size)))
+		out := utils.FromBuffer(unsafe.Slice(*buf, *size))
+		for _, e := range es {
+			out.Put16(uint16(len(e.Name)))
+			out.Put([]byte(e.Name))
+		}
+	}
+	return 0
+}
+
 func toBuf(s uintptr, sz int32) []byte {
 	return (*[1 << 30]byte)(unsafe.Pointer(s))[:sz:sz]
 }

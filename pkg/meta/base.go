@@ -2241,6 +2241,17 @@ func (m *baseMeta) Fallocate(ctx Context, inode Ino, mode uint8, off uint64, siz
 }
 
 func (m *baseMeta) Readdir(ctx Context, inode Ino, plus uint8, entries *[]*Entry) (rerr syscall.Errno) {
+	return m.readdir(ctx, inode, plus, entries, -1)
+}
+
+func (m *baseMeta) ReaddirLimited(ctx Context, inode Ino, plus uint8, entries *[]*Entry, limit int) syscall.Errno {
+	if limit <= 0 {
+		return syscall.EINVAL
+	}
+	return m.readdir(ctx, inode, plus, entries, limit)
+}
+
+func (m *baseMeta) readdir(ctx Context, inode Ino, plus uint8, entries *[]*Entry, limit int) (rerr syscall.Errno) {
 	var attr Attr
 	defer func() {
 		if rerr == 0 {
@@ -2274,7 +2285,14 @@ func (m *baseMeta) Readdir(ctx Context, inode Ino, plus uint8, entries *[]*Entry
 		Name:  []byte(".."),
 		Attr:  &Attr{Typ: TypeDirectory},
 	})
-	st := m.en.doReaddir(ctx, inode, plus, entries, -1)
+	readLimit := limit
+	if limit > 0 {
+		readLimit += len(*entries)
+	}
+	st := m.en.doReaddir(ctx, inode, plus, entries, readLimit)
+	if limit > 0 && len(*entries) > readLimit {
+		*entries = (*entries)[:readLimit]
+	}
 	if st == syscall.ENOENT && inode == TrashInode {
 		st = 0
 	}

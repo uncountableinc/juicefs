@@ -458,6 +458,8 @@ type Meta interface {
 	Link(ctx Context, inodeSrc, parent Ino, name string, attr *Attr) syscall.Errno
 	// Readdir returns all entries for given directory, which include attributes if plus is true.
 	Readdir(ctx Context, inode Ino, wantattr uint8, entries *[]*Entry) syscall.Errno
+	// ReaddirLimited returns at most limit entries for the given directory, which include attributes if plus is true.
+	ReaddirLimited(ctx Context, inode Ino, wantattr uint8, entries *[]*Entry, limit int) syscall.Errno
 	// NewDirHandler returns a stream for directory entries.
 	NewDirHandler(ctx Context, inode Ino, plus bool, initEntries []*Entry) (DirHandler, syscall.Errno)
 	// Create creates a file in a directory with given name.

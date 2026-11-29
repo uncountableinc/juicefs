@@ -303,11 +303,20 @@ class Client(object):
 
     def listdir(self, path, detail=False):
         """Return a list containing the names of the entries in the directory given by path."""
-        buf = c_void_p()
-        size = c_int()
-        # func jfs_listdir(pid int, h int64, cpath *C.char, offset int, buf uintptr, bufsize int) int {
+        return self._listdir(path, detail)
 
-        self.lib.jfs_listdir2(c_int64(_tid()), c_int64(self.h), _bin(path), bool(detail), byref(buf), byref(size))
+    def listdir_bounded(self, path, max_entries, detail=False):
+        if max_entries <= 0:
+            raise ValueError("max_entries must be positive")
+        return self._listdir(path, detail, max_entries)
+
+    def _listdir(self, path, detail=False, max_entries=None):
+        buf = c_void_p()
+        size = c_int64()
+        if max_entries is None:
+            self.lib.jfs_listdir2(c_int64(_tid()), c_int64(self.h), _bin(path), bool(detail), byref(buf), byref(size))
+        else:
+            self.lib.jfs_listdir3(c_int64(_tid()), c_int64(self.h), _bin(path), bool(detail), c_int64(max_entries), byref(buf), byref(size))
         data = string_at(buf, size)
         infos = []
         pos = 0
