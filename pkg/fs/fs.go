@@ -1557,6 +1557,30 @@ func (f *File) ReaddirPlus(ctx meta.Context, offset int) (entries []*meta.Entry,
 	return
 }
 
+func (f *File) ReaddirPlusLimited(ctx meta.Context, limit int) (entries []*meta.Entry, err syscall.Errno) {
+	l := vfs.NewLogContext(ctx)
+	defer func() { f.fs.log(l, "ReaddirPlusLimited (%s,%d): (%s,%d)", f.path, limit, errstr(err), len(entries)) }()
+	f.Lock()
+	defer f.Unlock()
+	var es []*meta.Entry
+	err = f.fs.m.ReaddirLimited(ctx, f.inode, 1, &es, limit)
+	if err != 0 {
+		return
+	}
+	entries = make([]*meta.Entry, 0, len(es))
+	for _, e := range es {
+		if !bytes.Equal(e.Name, []byte{'.'}) && !bytes.Equal(e.Name, []byte("..")) {
+			entries = append(entries, e)
+		}
+	}
+	if f.fs.conf.Meta.SortDir {
+		sort.Slice(entries, func(i, j int) bool {
+			return string(entries[i].Name) < string(entries[j].Name)
+		})
+	}
+	return
+}
+
 func (f *File) Summary(ctx meta.Context, recursive, strict bool) (s *meta.Summary, err syscall.Errno) {
 	defer trace.StartRegion(context.TODO(), "fs.Summary").End()
 	l := vfs.NewLogContext(ctx)

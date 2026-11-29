@@ -209,6 +209,26 @@ func TestFileSystem(t *testing.T) {
 			t.Fatalf("readdirplus names: %+v", es)
 		}
 	}
+	for _, name := range []string{"a", "b", "c"} {
+		file, e := fs.Create(ctx, "/d/"+name, 0666, 022)
+		if e != 0 {
+			t.Fatalf("create /d/%s: %s", name, e)
+		}
+		if e := file.Close(ctx); e != 0 {
+			t.Fatalf("close /d/%s: %s", name, e)
+		}
+	}
+	limitedDir, e := fs.Open(ctx, "/d", 0)
+	if e != 0 {
+		t.Fatalf("open /d: %s", e)
+	}
+	limitedEntries, e := limitedDir.ReaddirPlusLimited(ctx, 2)
+	if e != 0 || len(limitedEntries) != 2 {
+		t.Fatalf("readdirplus limited: %s, %d entries", e, len(limitedEntries))
+	}
+	if e := limitedDir.Close(ctx); e != 0 {
+		t.Fatalf("close limited /d: %s", e)
+	}
 	if e := fs.Rename(ctx, "/hello", "/d/f", 0); e != 0 {
 		t.Fatalf("rename: %s", e)
 	}
