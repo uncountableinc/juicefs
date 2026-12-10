@@ -580,32 +580,31 @@ func (m *dbMeta) syncTable(beans ...interface{}) error {
 
 const sessionTablesSetting = "sessionTablesDigest"
 
-// sessionTableGroups lists the tables that a new session syncs, in sync order.
-// The digest covers the same list, so a change to it also changes the digest.
-func sessionTableGroups() [][]interface{} {
-	return [][]interface{}{
-		// add new table
-		{new(session2), new(delslices), new(dirStats), new(detachedNode), new(dirQuota), new(userGroupQuota), new(acl), new(delegationToken), new(changeLog)},
-		// add node table
-		{new(node)},
-		// add primary key
-		{new(edge), new(chunk), new(xattr), new(sustained)},
-		// update the owner from uint64 to int64
-		{new(flock), new(plock)},
-	}
+type tableSyncGroup struct {
+	desc  string
+	beans []interface{}
 }
 
-var sessionTableGroupErrors = []string{
-	"update table session2, delslices, dirstats, detachedNode, dirQuota, userGroupQuota, acl, changeLog",
-	"update table node",
-	"update table edge, chunk, xattr, sustained",
-	"update table flock, plock",
+// sessionTableGroups lists the tables that a new session syncs, in sync order.
+// The digest covers the same list, so a change to it also changes the digest.
+func sessionTableGroups() []tableSyncGroup {
+	return []tableSyncGroup{
+		// add new table
+		{"update table session2, delslices, dirstats, detachedNode, dirQuota, userGroupQuota, acl, changeLog",
+			[]interface{}{new(session2), new(delslices), new(dirStats), new(detachedNode), new(dirQuota), new(userGroupQuota), new(acl), new(delegationToken), new(changeLog)}},
+		// add node table
+		{"update table node", []interface{}{new(node)}},
+		// add primary key
+		{"update table edge, chunk, xattr, sustained", []interface{}{new(edge), new(chunk), new(xattr), new(sustained)}},
+		// update the owner from uint64 to int64
+		{"update table flock, plock", []interface{}{new(flock), new(plock)}},
+	}
 }
 
 func sessionTablesDigest() string {
 	h := sha256.New()
 	for _, group := range sessionTableGroups() {
-		for _, bean := range group {
+		for _, bean := range group.beans {
 			t := reflect.TypeOf(bean).Elem()
 			fmt.Fprintf(h, "%s{", t.Name())
 			for i := 0; i < t.NumField(); i++ {
@@ -647,9 +646,9 @@ func (m *dbMeta) syncSessionTables() error {
 		logger.Debugf("Session tables match digest %s, skip table sync", digest)
 		return nil
 	}
-	for i, group := range sessionTableGroups() {
-		if err = m.syncTable(group...); err != nil {
-			return fmt.Errorf("%s: %s", sessionTableGroupErrors[i], err)
+	for _, group := range sessionTableGroups() {
+		if err = m.syncTable(group.beans...); err != nil {
+			return fmt.Errorf("%s: %s", group.desc, err)
 		}
 	}
 	return m.txn(func(s *xorm.Session) error {
