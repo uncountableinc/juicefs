@@ -23,11 +23,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
+	"reflect"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -575,6 +578,84 @@ func (m *dbMeta) syncTable(beans ...interface{}) error {
 	return err
 }
 
+const sessionTablesSetting = "sessionTablesDigest"
+
+type tableSyncGroup struct {
+	desc  string
+	beans []interface{}
+}
+
+// sessionTableGroups lists the tables that a new session syncs, in sync order.
+// The digest covers the same list, so a change to it also changes the digest.
+func sessionTableGroups() []tableSyncGroup {
+	return []tableSyncGroup{
+		// add new table
+		{"update table session2, delslices, dirstats, detachedNode, dirQuota, userGroupQuota, acl, changeLog",
+			[]interface{}{new(session2), new(delslices), new(dirStats), new(detachedNode), new(dirQuota), new(userGroupQuota), new(acl), new(delegationToken), new(changeLog)}},
+		// add node table
+		{"update table node", []interface{}{new(node)}},
+		// add primary key
+		{"update table edge, chunk, xattr, sustained", []interface{}{new(edge), new(chunk), new(xattr), new(sustained)}},
+		// update the owner from uint64 to int64
+		{"update table flock, plock", []interface{}{new(flock), new(plock)}},
+	}
+}
+
+func sessionTablesDigest() string {
+	h := sha256.New()
+	for _, group := range sessionTableGroups() {
+		for _, bean := range group.beans {
+			t := reflect.TypeOf(bean).Elem()
+			fmt.Fprintf(h, "%s{", t.Name())
+			for i := 0; i < t.NumField(); i++ {
+				f := t.Field(i)
+				fmt.Fprintf(h, "%s %s %q;", f.Name, f.Type.String(), string(f.Tag))
+			}
+			fmt.Fprint(h, "}")
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func upsertSetting(s *xorm.Session, name, value string) error {
+	ok, err := s.Get(&setting{Name: name})
+	if err != nil {
+		return err
+	}
+	if ok {
+		_, err = s.Update(&setting{name, value}, &setting{Name: name})
+		return err
+	}
+	return mustInsert(s, &setting{name, value})
+}
+
+// syncSessionTables skips the table sync when an earlier sync or format
+// recorded the digest of the current session table schema.
+func (m *dbMeta) syncSessionTables() error {
+	digest := sessionTablesDigest()
+	var s = setting{Name: sessionTablesSetting}
+	var ok bool
+	err := m.simpleTxn(Background(), func(ses *xorm.Session) (err error) {
+		ok, err = ses.Get(&s)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("get setting %s: %s", sessionTablesSetting, err)
+	}
+	if ok && s.Value == digest {
+		logger.Debugf("Session tables match digest %s, skip table sync", digest)
+		return nil
+	}
+	for _, group := range sessionTableGroups() {
+		if err = m.syncTable(group.beans...); err != nil {
+			return fmt.Errorf("%s: %s", group.desc, err)
+		}
+	}
+	return m.txn(func(s *xorm.Session) error {
+		return upsertSetting(s, sessionTablesSetting, digest)
+	})
+}
+
 func (m *dbMeta) syncAllTables() error {
 	if err := m.syncTable(new(setting), new(counter)); err != nil {
 		return fmt.Errorf("create table setting, counter: %s", err)
@@ -696,14 +777,19 @@ func (m *dbMeta) doInit(format *Format, force bool) error {
 			}
 		}
 		if ok {
-			_, err = s.Update(&setting{"format", string(data)}, &setting{Name: "format"})
-			return err
+			if _, err = s.Update(&setting{"format", string(data)}, &setting{Name: "format"}); err != nil {
+				return err
+			}
+			return upsertSetting(s, sessionTablesSetting, sessionTablesDigest())
 		} else {
 			var set = &setting{"format", string(data)}
 			if n, err := s.Insert(set); err != nil {
 				return err
 			} else if n == 0 {
 				return fmt.Errorf("format is not inserted")
+			}
+			if err = upsertSetting(s, sessionTablesSetting, sessionTablesDigest()); err != nil {
+				return err
 			}
 		}
 
@@ -762,22 +848,9 @@ func (m *dbMeta) doLoad() (data []byte, err error) {
 }
 
 func (m *dbMeta) doNewSession(sinfo []byte, update bool) error {
-	// add new table
-	err := m.syncTable(new(session2), new(delslices), new(dirStats), new(detachedNode), new(dirQuota), new(userGroupQuota), new(acl), new(delegationToken), new(changeLog))
+	err := m.syncSessionTables()
 	if err != nil {
-		return fmt.Errorf("update table session2, delslices, dirstats, detachedNode, dirQuota, userGroupQuota, acl, changeLog: %s", err)
-	}
-	// add node table
-	if err = m.syncTable(new(node)); err != nil {
-		return fmt.Errorf("update table node: %s", err)
-	}
-	// add primary key
-	if err = m.syncTable(new(edge), new(chunk), new(xattr), new(sustained)); err != nil {
-		return fmt.Errorf("update table edge, chunk, xattr, sustained: %s", err)
-	}
-	// update the owner from uint64 to int64
-	if err = m.syncTable(new(flock), new(plock)); err != nil {
-		return fmt.Errorf("update table flock, plock: %s", err)
+		return err
 	}
 
 	for {

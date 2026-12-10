@@ -263,3 +263,61 @@ func TestGetCustomConfig(t *testing.T) {
 	}
 
 }
+
+func TestSQLiteSessionTablesDigest(t *testing.T) {
+	metaClient, err := newSQLMeta("sqlite3", path.Join(t.TempDir(), "jfs-session-tables.db"), testConfig())
+	if err != nil {
+		t.Fatalf("create meta: %s", err)
+	}
+	m := metaClient.(*dbMeta)
+	t.Cleanup(func() { _ = m.Shutdown() })
+	if err := m.Reset(); err != nil {
+		t.Fatalf("reset meta: %s", err)
+	}
+	if err := m.Init(testFormat(), true); err != nil {
+		t.Fatalf("init meta: %s", err)
+	}
+
+	digestSetting := func() (string, bool) {
+		s := setting{Name: sessionTablesSetting}
+		ok, err := m.db.Get(&s)
+		if err != nil {
+			t.Fatalf("get setting %s: %s", sessionTablesSetting, err)
+		}
+		return s.Value, ok
+	}
+	aclTableExists := func() bool {
+		ok, err := m.db.IsTableExist(new(acl))
+		if err != nil {
+			t.Fatalf("check acl table: %s", err)
+		}
+		return ok
+	}
+
+	if value, ok := digestSetting(); !ok || value != sessionTablesDigest() {
+		t.Fatalf("digest after format: got %q (found %t), want %q", value, ok, sessionTablesDigest())
+	}
+
+	if err := m.db.DropTables(new(acl)); err != nil {
+		t.Fatalf("drop acl table: %s", err)
+	}
+	if err := m.syncSessionTables(); err != nil {
+		t.Fatalf("sync session tables with digest: %s", err)
+	}
+	if aclTableExists() {
+		t.Fatalf("acl table was recreated although the digest matched")
+	}
+
+	if _, err := m.db.Delete(&setting{Name: sessionTablesSetting}); err != nil {
+		t.Fatalf("delete setting %s: %s", sessionTablesSetting, err)
+	}
+	if err := m.syncSessionTables(); err != nil {
+		t.Fatalf("sync session tables without digest: %s", err)
+	}
+	if !aclTableExists() {
+		t.Fatalf("acl table was not recreated although the digest was missing")
+	}
+	if value, ok := digestSetting(); !ok || value != sessionTablesDigest() {
+		t.Fatalf("digest after sync: got %q (found %t), want %q", value, ok, sessionTablesDigest())
+	}
+}
