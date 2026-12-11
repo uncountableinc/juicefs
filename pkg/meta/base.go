@@ -779,21 +779,9 @@ func (m *baseMeta) NewSession(record bool) error {
 	}
 
 	if record {
-		// use the original sid if it's not 0
-		action := "Update"
-		if m.sid == 0 {
-			v, err := m.en.incrCounter("nextSession", 1)
-			if err != nil {
-				return fmt.Errorf("get session ID: %s", err)
-			}
-			m.sid = uint64(v)
-			m.conf.Sid = m.sid
-			action = "Create"
+		if err := m.recordSession(); err != nil {
+			return err
 		}
-		if err := m.en.doNewSession(m.newSessionInfo(), action == "Update"); err != nil {
-			return fmt.Errorf("create session: %s", err)
-		}
-		logger.Infof("%s session %d OK with version: %s", action, m.sid, version.Version())
 	}
 
 	m.loadQuotas()
@@ -815,6 +803,29 @@ func (m *baseMeta) NewSession(record bool) error {
 			go m.cleanupChangelog(ctx)
 		}
 	}
+	return nil
+}
+
+// recordSession holds sesMu so that the refresh loop cannot insert the
+// session row while a slow doNewSession has not inserted it yet.
+func (m *baseMeta) recordSession() error {
+	m.sesMu.Lock()
+	defer m.sesMu.Unlock()
+	// use the original sid if it's not 0
+	action := "Update"
+	if m.sid == 0 {
+		v, err := m.en.incrCounter("nextSession", 1)
+		if err != nil {
+			return fmt.Errorf("get session ID: %s", err)
+		}
+		m.sid = uint64(v)
+		m.conf.Sid = m.sid
+		action = "Create"
+	}
+	if err := m.en.doNewSession(m.newSessionInfo(), action == "Update"); err != nil {
+		return fmt.Errorf("create session: %s", err)
+	}
+	logger.Infof("%s session %d OK with version: %s", action, m.sid, version.Version())
 	return nil
 }
 
