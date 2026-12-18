@@ -1,0 +1,43 @@
+name: "fork-pr-meta-tests"
+
+# The upstream workflows trigger on `main` and `release-*`, but this fork merges into `master`.
+# This workflow runs the metadata engine tests, which cover the session start, on each pull request.
+on:
+  pull_request:
+    branches:
+      - 'master'
+  workflow_dispatch:
+
+jobs:
+  meta-core:
+    timeout-minutes: 60
+    runs-on: ubuntu-22.04
+    env:
+      DISPLAY_PROGRESSBAR: false
+      TIKV_ADDR: 127.0.0.1
+      REDIS_ADDR: redis://127.0.0.1:6379/13
+      MYSQL_ADDR: (127.0.0.1:3306)/dev
+      MYSQL_USER: root
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v3
+        with:
+          fetch-depth: 1
+
+      - name: Build
+        timeout-minutes: 10
+        uses: ./.github/actions/build
+
+      - name: Install Packages
+        run: |
+          sudo .github/scripts/apt_install.sh g++-multilib redis-server libacl1-dev attr
+
+      - name: Prepare Database
+        run: |
+          TEST=test.meta.core ./.github/scripts/prepare_db.sh
+
+      - name: Unit Test
+        timeout-minutes: 30
+        run: |
+          mkdir -p cover
+          make test.meta.core
